@@ -41,6 +41,7 @@ HTTP_CONNECT_ERROR_TYPES = _http_error_types("ConnectError")
 HTTP_TIMEOUT_ERROR_TYPES = _http_error_types("TimeoutException")
 HTTP_ERROR_TYPES = _http_error_types("HTTPError")
 HTTP_INVALID_URL_TYPES = _http_error_types("InvalidURL")
+HTTP_REQUEST_NOT_READ_TYPES = _http_error_types("RequestNotRead")
 
 
 @cache
@@ -51,6 +52,7 @@ def enable_legacy_httpx_compat() -> None:
     global HTTP_TIMEOUT_ERROR_TYPES
     global HTTP_ERROR_TYPES
     global HTTP_INVALID_URL_TYPES
+    global HTTP_REQUEST_NOT_READ_TYPES
 
     def with_legacy(current: tuple[type[Exception], ...], name: str) -> tuple[type[Exception], ...]:
         legacy = cast(tuple[type[Exception], ...], legacy_httpx_types(name))
@@ -62,6 +64,7 @@ def enable_legacy_httpx_compat() -> None:
     HTTP_TIMEOUT_ERROR_TYPES = with_legacy(HTTP_TIMEOUT_ERROR_TYPES, "TimeoutException")
     HTTP_ERROR_TYPES = with_legacy(HTTP_ERROR_TYPES, "HTTPError")
     HTTP_INVALID_URL_TYPES = with_legacy(HTTP_INVALID_URL_TYPES, "InvalidURL")
+    HTTP_REQUEST_NOT_READ_TYPES = with_legacy(HTTP_REQUEST_NOT_READ_TYPES, "RequestNotRead")
 
 
 def create_v2_client(

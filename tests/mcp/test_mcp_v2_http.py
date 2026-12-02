@@ -130,6 +130,36 @@ async def test_v2_response_hook_raises_5xx_for_a_request_that_is_not_a_transport
     await client.aclose()
 
 
+@pytest.mark.asyncio
+async def test_v2_response_hook_handles_redirect_followup_without_request_not_read():
+    def handle_request(request):
+        if request.url.path == "/old":
+            return httpx2.Response(
+                307,
+                headers={"Location": "https://example.test/mcp"},
+                request=request,
+            )
+        return httpx2.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": 1, "result": {}},
+            request=request,
+        )
+
+    client = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handle_request),
+        follow_redirects=True,
+    )
+    _configure_v2_session_id_hook(client, on_session_id=None)
+
+    response = await client.post(
+        "https://example.test/old",
+        content=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call"}),
+    )
+
+    assert response.status_code == 200
+    await client.aclose()
+
+
 def test_v2_rejects_initialized_notification_tolerance_before_connecting():
     server = MCPServerStreamableHttp(
         params={

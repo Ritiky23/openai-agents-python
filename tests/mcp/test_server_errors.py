@@ -1635,3 +1635,39 @@ async def test_cleanup_propagates_cancellation_and_clears_session_state():
 
     assert server.session is None
     assert server._get_session_id is None
+
+
+@pytest.mark.asyncio
+async def test_jsonrpc_message_payload_and_v2_hook_handle_request_not_read():
+    import httpx
+
+    from agents.mcp.server import _configure_v2_session_id_hook, _jsonrpc_message_payload
+
+    async def _empty_stream():
+        yield b""
+
+    streaming_request = httpx.Request("POST", "https://example.test/mcp", stream=_empty_stream())
+    assert _jsonrpc_message_payload(streaming_request) is None
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/old":
+            return httpx.Response(
+                307,
+                headers={"Location": "https://example.test/mcp"},
+                request=request,
+            )
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {}}, request=request)
+
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handle_request),
+        follow_redirects=True,
+    )
+    _configure_v2_session_id_hook(client, on_session_id=None)
+
+    response = await client.post(
+        "https://example.test/old",
+        content=b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call"}',
+    )
+
+    assert response.status_code == 200
+    await client.aclose()

@@ -359,7 +359,7 @@ def _jsonrpc_message_payload(request: Any) -> dict[str, Any] | None:
     """Return the JSON-RPC message this request carries, or `None` for any other request."""
     try:
         payload = json.loads(request.content)
-    except (TypeError, ValueError, UnicodeDecodeError):
+    except (TypeError, ValueError, UnicodeDecodeError, *mcp_compat.HTTP_REQUEST_NOT_READ_TYPES):
         return None
     if not isinstance(payload, dict) or "jsonrpc" not in payload:
         return None
