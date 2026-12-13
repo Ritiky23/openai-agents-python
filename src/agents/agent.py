@@ -811,13 +811,6 @@ class Agent(AgentBase, Generic[TContext]):
                 raise ModelBehaviorError(base_message)
 
             params_data = _normalize_tool_input(parsed_params, tool_name)
-            resolved_input = await resolve_agent_tool_input(
-                params=params_data,
-                schema_info=schema_info if should_capture_tool_input else None,
-                input_builder=input_builder,
-            )
-            if not isinstance(resolved_input, str) and not isinstance(resolved_input, list):
-                raise ModelBehaviorError("Agent tool called with invalid input")
 
             resolved_max_turns = max_turns if max_turns is not None else DEFAULT_MAX_TURNS
             resolved_run_config = resolve_run_config(
@@ -994,11 +987,25 @@ class Agent(AgentBase, Generic[TContext]):
                     resume_state._context.usage = context.usage
 
             if run_result is None:
+                # Defer input_builder until a fresh child run is needed so resuming from
+                # a checkpointed RunState does not re-read external sources.
+                run_input: str | list[Any] | RunState[Any]
+                if resume_state is not None:
+                    run_input = resume_state
+                else:
+                    resolved_input = await resolve_agent_tool_input(
+                        params=params_data,
+                        schema_info=schema_info if should_capture_tool_input else None,
+                        input_builder=input_builder,
+                    )
+                    if not isinstance(resolved_input, str) and not isinstance(resolved_input, list):
+                        raise ModelBehaviorError("Agent tool called with invalid input")
+                    run_input = resolved_input
                 if on_stream is not None:
                     stream_handler = on_stream
                     run_result_streaming = Runner.run_streamed(
                         starting_agent=cast(Agent[Any], self),
-                        input=resume_state if resume_state is not None else resolved_input,
+                        input=run_input,
                         # On resume, pass the parent application context so
                         # resolve_resumed_context can update the nested restored
                         # wrapper's .context without dropping nested approvals.
@@ -1111,7 +1118,7 @@ class Agent(AgentBase, Generic[TContext]):
                 else:
                     run_result = await Runner.run(
                         starting_agent=cast(Agent[Any], self),
-                        input=resume_state if resume_state is not None else resolved_input,
+                        input=run_input,
                         # On resume, pass the parent application context so
                         # resolve_resumed_context can update the nested restored
                         # wrapper's .context without dropping nested approvals.

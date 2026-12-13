@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
+from agents import Agent, Runner, RunState, function_tool
 from agents.agent_tool_input import (
     AgentAsToolInput,
     StructuredInputSchemaInfo,
+    StructuredToolInputBuilderOptions,
     _build_schema_summary,
     _describe_json_schema_field,
     _format_enum_label,
@@ -16,6 +19,7 @@ from agents.agent_tool_input import (
     build_structured_input_schema_info,
     resolve_agent_tool_input,
 )
+from agents.testing import ScriptedModel, assistant_message, function_call
 
 
 @pytest.mark.asyncio
@@ -163,3 +167,73 @@ def test_unicode_preview_limits() -> None:
     five = 'enum("一" | "二" | "三" | "四" | "五")'
     assert _format_enum_label(values[:5]) == five
     assert _format_enum_label(values) == five[:-1] + " | ...)"
+
+
+class _ReportInput(BaseModel):
+    key: str
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_stream", [False, True])
+async def test_agent_as_tool_resume_skips_input_builder_when_source_removed(
+    tmp_path: Path, use_stream: bool
+) -> None:
+    report_path = tmp_path / "A.txt"
+    report_path.write_text("Original report", encoding="utf-8")
+    events: list[str] = []
+    stream_events: list[object] = []
+
+    async def build(data: StructuredToolInputBuilderOptions) -> str:
+        events.append("build")
+        return (tmp_path / f"{data['params']['key']}.txt").read_text(encoding="utf-8")
+
+    @function_tool(needs_approval=True)
+    async def finalize() -> str:
+        events.append("finalize")
+        return "ok"
+
+    child = Agent(
+        name="Reviewer",
+        tools=[finalize],
+        model=ScriptedModel(
+            [
+                [function_call("finalize", {}, call_id="inner")],
+                [assistant_message("reviewed")],
+            ]
+        ),
+    )
+
+    async def on_stream(payload: object) -> None:
+        stream_events.append(payload)
+
+    review = child.as_tool(
+        "review",
+        "Review",
+        parameters=_ReportInput,
+        input_builder=build,
+        on_stream=on_stream if use_stream else None,
+    )
+    parent = Agent(
+        name="Parent",
+        tools=[review],
+        tool_use_behavior="stop_on_first_tool",
+        model=ScriptedModel([[function_call("review", {"key": "A"}, call_id="outer")]]),
+    )
+
+    first = await Runner.run(parent, "Review A")
+    assert [getattr(i.raw_item, "call_id", None) for i in first.interruptions] == ["inner"]
+    saved = first.to_state().to_string()
+    assert "Original report" in saved
+
+    # Simulate the temporary source file being archived/removed before resume.
+    report_path.rename(tmp_path / "archived.txt")
+
+    resumed_state = await RunState.from_string(parent, saved)
+    resumed_state.approve(resumed_state.get_interruptions()[0])
+    result = await Runner.run(parent, resumed_state)
+
+    assert events == ["build", "finalize"]
+    assert result.final_output == "reviewed"
+    assert result.interruptions == []
+    if use_stream:
+        assert stream_events
